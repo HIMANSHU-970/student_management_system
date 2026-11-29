@@ -3,7 +3,6 @@ const { User, StudentProfile, TeacherProfile } = require("../models/index");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
-const nodemailer = require("nodemailer");
 
 // ==========================================
 // 📝 1. USER SIGNUP (Student / Teacher / Admin)
@@ -24,7 +23,11 @@ exports.signup = async (req, res) => {
       address
     } = req.body;
 
-    const userExists = await User.findOne({ where: { email } });
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const userExists = await User.findOne({
+      where: { email: normalizedEmail }
+    });
 
     if (userExists) {
       return res.status(400).json({
@@ -34,7 +37,7 @@ exports.signup = async (req, res) => {
 
     const user = await User.create({
       name,
-      email,
+      email: normalizedEmail,
       password,
       role
     });
@@ -42,7 +45,8 @@ exports.signup = async (req, res) => {
     const userId = user.id;
 
     if (role === "student") {
-      const finalRoll = rollNumber || `ROLL-${Math.floor(100000 + Math.random() * 900000)}`;
+      const finalRoll =
+        rollNumber || `ROLL-${Math.floor(100000 + Math.random() * 900000)}`;
 
       await StudentProfile.create({
         userId: userId,
@@ -55,7 +59,8 @@ exports.signup = async (req, res) => {
     }
 
     if (role === "teacher") {
-      const finalEmpId = employeeId || `EMP-${Math.floor(1000 + Math.random() * 9000)}`;
+      const finalEmpId =
+        employeeId || `EMP-${Math.floor(1000 + Math.random() * 9000)}`;
 
       await TeacherProfile.create({
         userId: userId,
@@ -66,7 +71,7 @@ exports.signup = async (req, res) => {
       });
     }
 
-    res.status(201).json({
+    return res.status(201).json({
       message: "Signup Successful",
       user: {
         id: user.id,
@@ -78,7 +83,8 @@ exports.signup = async (req, res) => {
 
   } catch (error) {
     console.error("❌ Signup Error:", error);
-    res.status(500).json({
+
+    return res.status(500).json({
       message: "Server Error"
     });
   }
@@ -91,7 +97,11 @@ exports.login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    const foundUser = await User.findOne({ where: { email } });
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const foundUser = await User.findOne({
+      where: { email: normalizedEmail }
+    });
 
     if (!foundUser) {
       return res.status(400).json({
@@ -118,7 +128,7 @@ exports.login = async (req, res) => {
       }
     );
 
-    res.json({
+    return res.json({
       message: "Login Successful",
       token,
       user: {
@@ -131,7 +141,8 @@ exports.login = async (req, res) => {
 
   } catch (error) {
     console.error("❌ Login Error:", error);
-    res.status(500).json({
+
+    return res.status(500).json({
       message: "Server Error"
     });
   }
@@ -141,6 +152,8 @@ exports.login = async (req, res) => {
 // 📧 3. FORGOT PASSWORD - SEND 6 DIGIT OTP
 // ==========================================
 exports.forgotPassword = async (req, res) => {
+  let user = null;
+
   try {
     const { email } = req.body;
 
@@ -152,11 +165,10 @@ exports.forgotPassword = async (req, res) => {
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    const user = await User.findOne({
+    user = await User.findOne({
       where: { email: normalizedEmail }
     });
 
-    // Same response whether account exists or not
     const successMessage =
       "If an account with this email exists, a verification code has been sent.";
 
@@ -166,39 +178,51 @@ exports.forgotPassword = async (req, res) => {
       });
     }
 
-    // Generate a secure 6-digit OTP
+    // Generate secure 6-digit OTP
     const otp = crypto.randomInt(100000, 1000000).toString();
 
-    // Store only the hashed OTP in database
+    // Store only hashed OTP in database
     const hashedOTP = crypto
       .createHash("sha256")
       .update(otp)
       .digest("hex");
 
     user.resetPasswordToken = hashedOTP;
-
-    // OTP expires after 10 minutes
     user.resetPasswordExpires = new Date(Date.now() + 10 * 60 * 1000);
 
     await user.save();
 
-    // Gmail transporter
-    const transporter = nodemailer.createTransport({
-      host: "smtp.gmail.com",
-      port: 465,
-      secure: true,
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_APP_PASSWORD
-      }
-    });
+    // Brevo configuration
+    const apiKey = process.env.BREVO_API_KEY;
+    const senderEmail = process.env.EMAIL_FROM;
 
-    try {
-      await transporter.sendMail({
-        from: `"Student Management System" <${process.env.EMAIL_USER}>`,
-        to: user.email,
-        subject: "Your Password Reset Verification Code",
-        text: `Hello ${user.name},
+    if (!apiKey || !senderEmail) {
+      throw new Error("Brevo API configuration is missing");
+    }
+
+    // Send email through Brevo HTTPS API
+    const brevoResponse = await fetch(
+      "https://api.brevo.com/v3/smtp/email",
+      {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "api-key": apiKey,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          sender: {
+            name: "Campus Quantum",
+            email: senderEmail
+          },
+          to: [
+            {
+              email: user.email,
+              name: user.name
+            }
+          ],
+          subject: "Your Password Reset Verification Code",
+          textContent: `Hello ${user.name},
 
 Your password reset verification code is: ${otp}
 
@@ -206,62 +230,68 @@ This code is valid for 10 minutes.
 
 If you did not request a password reset, please ignore this email.
 
-Student Management System`,
-        html: `
-          <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
-            <h2>Password Reset Verification</h2>
+Campus Quantum`,
+          htmlContent: `
+            <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
+              <h2>Password Reset Verification</h2>
+              <p>Hello ${user.name},</p>
+              <p>We received a request to reset your password.</p>
+              <p>Your 6-digit verification code is:</p>
 
-            <p>Hello ${user.name},</p>
-
-            <p>We received a request to reset your password.</p>
-
-            <p>Your 6-digit verification code is:</p>
-
-            <div style="
-              background-color: #f1f5f9;
-              padding: 18px;
-              text-align: center;
-              border-radius: 8px;
-              margin: 20px 0;
-            ">
-              <h1 style="
-                color: #2563eb;
-                letter-spacing: 10px;
-                margin: 0;
-                font-size: 32px;
+              <div style="
+                background-color: #f1f5f9;
+                padding: 18px;
+                text-align: center;
+                border-radius: 8px;
+                margin: 20px 0;
               ">
-                ${otp}
-              </h1>
+                <h1 style="
+                  color: #2563eb;
+                  letter-spacing: 10px;
+                  margin: 0;
+                  font-size: 32px;
+                ">
+                  ${otp}
+                </h1>
+              </div>
+
+              <p><strong>This code will expire in 10 minutes.</strong></p>
+              <p>Do not share this code with anyone.</p>
+              <p>If you did not request this, please ignore this email.</p>
+              <p>Campus Quantum</p>
             </div>
+          `
+        }),
+        signal: AbortSignal.timeout(15000)
+      }
+    );
 
-            <p><strong>This code will expire in 10 minutes.</strong></p>
-
-            <p>Do not share this code with anyone.</p>
-
-            <p>If you did not request this, please ignore this email.</p>
-
-            <p>Student Management System</p>
-          </div>
-        `
-      });
-
-    } catch (emailError) {
-      // Clear OTP if email delivery fails
-      user.resetPasswordToken = null;
-      user.resetPasswordExpires = null;
-      await user.save();
-
-      throw emailError;
+    if (!brevoResponse.ok) {
+      const errorDetails = await brevoResponse.text();
+      throw new Error(`Brevo API Error: ${errorDetails}`);
     }
 
-    res.status(200).json({
+    console.log("✅ Password reset OTP accepted by Brevo");
+
+    return res.status(200).json({
       message: successMessage
     });
 
   } catch (error) {
     console.error("❌ Forgot Password OTP Error:", error);
 
-    res.status(500).json({
+    // Clear OTP if email sending fails
+    if (user) {
+      try {
+        user.resetPasswordToken = null;
+        user.resetPasswordExpires = null;
+        await user.save();
+      } catch (clearError) {
+        console.error("OTP cleanup error:", clearError);
+      }
+    }
+
+    return res.status(500).json({
       message: "Unable to send verification code. Please try again later."
     });
   }
@@ -292,13 +322,11 @@ exports.resetPassword = async (req, res) => {
       });
     }
 
-    // Hash the OTP entered by the user
     const hashedOTP = crypto
       .createHash("sha256")
       .update(String(otp))
       .digest("hex");
 
-    // Find user with matching email and OTP
     const user = await User.findOne({
       where: {
         email: email.trim().toLowerCase(),
@@ -306,7 +334,6 @@ exports.resetPassword = async (req, res) => {
       }
     });
 
-    // Check whether OTP exists and is not expired
     if (
       !user ||
       !user.resetPasswordExpires ||
@@ -320,20 +347,20 @@ exports.resetPassword = async (req, res) => {
     // User model hook automatically hashes the new password
     user.password = newPassword;
 
-    // Clear OTP so it cannot be reused
+    // Clear OTP after successful password reset
     user.resetPasswordToken = null;
     user.resetPasswordExpires = null;
 
     await user.save();
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Password reset successful. You can now login."
     });
 
   } catch (error) {
     console.error("❌ Reset Password OTP Error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       message: "Unable to reset password. Please try again."
     });
   }

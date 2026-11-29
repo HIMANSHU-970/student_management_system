@@ -1,5 +1,5 @@
 const { DataTypes } = require('sequelize');
-const { sequelize } = require('../config/db'); // 👈 यहाँ कर्ली ब्रेसेस {} लगाना ज़रूरी है!
+const { sequelize } = require('../config/db');
 const bcrypt = require('bcryptjs');
 
 const User = sequelize.define('User', {
@@ -8,10 +8,12 @@ const User = sequelize.define('User', {
         defaultValue: DataTypes.UUIDV4,
         primaryKey: true
     },
+
     name: {
         type: DataTypes.STRING,
         allowNull: false
     },
+
     email: {
         type: DataTypes.STRING,
         allowNull: false,
@@ -20,18 +22,33 @@ const User = sequelize.define('User', {
             isEmail: true
         }
     },
+
     password: {
         type: DataTypes.STRING,
         allowNull: false
     },
+
     role: {
         type: DataTypes.ENUM('admin', 'teacher', 'student'),
         allowNull: false
     },
+
     isActive: {
         type: DataTypes.BOOLEAN,
         defaultValue: true
+    },
+
+    // New fields for Forgot Password
+    resetPasswordToken: {
+        type: DataTypes.STRING,
+        allowNull: true
+    },
+
+    resetPasswordExpires: {
+        type: DataTypes.DATE,
+        allowNull: true
     }
+
 }, {
     hooks: {
         beforeCreate: async (user) => {
@@ -40,6 +57,7 @@ const User = sequelize.define('User', {
                 user.password = await bcrypt.hash(user.password, salt);
             }
         },
+
         beforeUpdate: async (user) => {
             if (user.changed('password')) {
                 const salt = await bcrypt.genSalt(10);

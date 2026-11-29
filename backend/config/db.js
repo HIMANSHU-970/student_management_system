@@ -2,6 +2,10 @@
 const { Sequelize } = require("sequelize");
 require("dotenv").config();
 
+const isLocalDatabase = ["localhost", "127.0.0.1"].includes(
+  process.env.DB_HOST
+);
+
 const sequelize = new Sequelize(
   process.env.DB_NAME,
   process.env.DB_USER,
@@ -12,17 +16,19 @@ const sequelize = new Sequelize(
     dialect: "postgres",
     logging: false,
 
-    // Neon PostgreSQL SSL configuration
-    dialectOptions: {
-      ssl: {
-        require: true,
-        rejectUnauthorized: false,
+    // Local PostgreSQL: SSL off
+    // Neon PostgreSQL: SSL on
+    ...(!isLocalDatabase && {
+      dialectOptions: {
+        ssl: {
+          require: true,
+          rejectUnauthorized: false,
+        },
       },
-    },
+    }),
   }
 );
 
-// TEST DATABASE CONNECTION
 sequelize.authenticate()
   .then(() => {
     console.log("✅ PostgreSQL connected successfully");
